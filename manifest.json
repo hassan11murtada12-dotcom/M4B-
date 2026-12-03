@@ -1,0 +1,13 @@
+{
+  "name": "بوابة الرابع B",
+  "short_name": "الرابع B",
+  "description": "نظام المتابعة الإلكترونية الموحد للصف الرابع العلمي شعبة ب في ثانوية المتفوقين الأولى للبنين في النجف الأشرف",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a2447",
+  "theme_color": "#0a2447",
+  "dir": "rtl",
+  "lang": "ar",
+  "id": "mutafawiqeen-4b"
+}
