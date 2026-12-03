@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+   <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
@@ -72,6 +72,18 @@
       border-radius: 999px;
       font-size: 13.5px;
       font-weight: 800;
+    }
+
+    .sync-pill {
+      display: inline-block;
+      margin-top: 10px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      background: rgba(22, 163, 74, 0.18);
+      color: #bbf7d0;
+      border: 1px solid rgba(134, 239, 172, 0.45);
     }
 
     .card {
@@ -493,6 +505,7 @@
       <div class="banner-school">ثانوية المتفوقين الأولى للبنين</div>
       <div class="banner-sub">الصف الرابع العلمي — شعبة ( ب ) | العام الدراسي 2026–2027</div>
       <div class="monitor-pill">🏅 إنجاز المراقب: حسن مجتبى محمد علي يحيى</div>
+      <div><span id="syncStatusBadge" class="sync-pill">🔄 جاري الاتصال بقاعدة البيانات...</span></div>
     </header>
 
     <section id="loginCard" class="card login-card">
@@ -983,7 +996,8 @@
 
   <script>
     (function () {
-      const STORAGE_KEY = 'mutafawiqeen_1st_najaf_4b_student_ordered_v3';
+      const DB_URL = 'https://mutafawiqeen-4b-default-rtdb.firebaseio.com/portal_state.json';
+      const STORAGE_KEY = 'mutafawiqeen_1st_najaf_4b_student_ordered_v4';
       const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
       const LESSONS = ['الدرس الأول', 'الدرس الثاني', 'الدرس الثالث', 'الدرس الرابع', 'الدرس الخامس', 'الدرس السادس'];
       const EVAL_OPTIONS = ['ممتاز', 'جيد جدا', 'جيد', 'مقبول', 'سيء'];
@@ -1086,6 +1100,7 @@
         });
 
         return {
+          updatedAt: 0,
           studentGrades,
           examStatuses,
           schedule,
@@ -1094,35 +1109,112 @@
         };
       }
 
-      function loadState() {
+      function normalizeState(parsed) {
+        const base = buildInitialState();
+        if (!parsed || typeof parsed !== 'object') return base;
+
+        const mergedGrades = {};
+        STUDENTS.forEach((st) => {
+          mergedGrades[st.code] = {};
+          const srcSt = (parsed.studentGrades && parsed.studentGrades[st.code]) || {};
+          SUBJECTS.forEach((sub) => {
+            const srcSub = srcSt[sub] || {};
+            mergedGrades[st.code][sub] = {
+              m1: srcSub.m1 === undefined ? null : srcSub.m1,
+              m2: srcSub.m2 === undefined ? null : srcSub.m2,
+              mid: srcSub.mid === undefined ? null : srcSub.mid,
+              dailyEval: srcSub.dailyEval || ''
+            };
+          });
+        });
+
+        const mergedSchedule = {};
+        LESSONS.forEach((lesson) => {
+          const srcRow = (parsed.schedule && parsed.schedule[lesson]) || {};
+          mergedSchedule[lesson] = {
+            'الأحد': srcRow['الأحد'] || '',
+            'الاثنين': srcRow['الاثنين'] || '',
+            'الثلاثاء': srcRow['الثلاثاء'] || '',
+            'الأربعاء': srcRow['الأربعاء'] || '',
+            'الخميس': srcRow['الخميس'] || ''
+          };
+        });
+
+        return {
+          updatedAt: Number(parsed.updatedAt) || 0,
+          studentGrades: mergedGrades,
+          examStatuses: Object.assign({}, base.examStatuses, parsed.examStatuses || {}),
+          schedule: mergedSchedule,
+          notices: Array.isArray(parsed.notices) ? parsed.notices : [],
+          homework: Array.isArray(parsed.homework) ? parsed.homework : []
+        };
+      }
+
+      function loadLocalState() {
         try {
           const raw = window.localStorage.getItem(STORAGE_KEY);
-          if (!raw) {
-            const init = buildInitialState();
-            saveState(init);
-            return init;
-          }
-          const parsed = JSON.parse(raw);
-          const base = buildInitialState();
-          return {
-            studentGrades: parsed.studentGrades || base.studentGrades,
-            examStatuses: Object.assign({}, base.examStatuses, parsed.examStatuses || {}),
-            schedule: Object.assign({}, base.schedule, parsed.schedule || {}),
-            notices: Array.isArray(parsed.notices) ? parsed.notices : [],
-            homework: Array.isArray(parsed.homework) ? parsed.homework : []
-          };
+          if (!raw) return buildInitialState();
+          return normalizeState(JSON.parse(raw));
         } catch (err) {
           return buildInitialState();
         }
       }
 
-      function saveState(next) {
+      function saveLocalState(next) {
         try {
           window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
         } catch (err) {}
       }
 
-      let state = loadState();
+      function setSyncBadge(text, ok) {
+        const el = document.getElementById('syncStatusBadge');
+        if (!el) return;
+        el.textContent = text;
+        el.style.background = ok ? 'rgba(22, 163, 74, 0.2)' : 'rgba(217, 119, 6, 0.25)';
+        el.style.color = ok ? '#bbf7d0' : '#fde68a';
+        el.style.borderColor = ok ? 'rgba(134, 239, 172, 0.5)' : 'rgba(253, 230, 138, 0.5)';
+      }
+
+      async function pushStateToCloud(next) {
+        next.updatedAt = Date.now();
+        saveLocalState(next);
+        try {
+          const res = await fetch(DB_URL, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(next)
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          setSyncBadge('✅ متصل ومتزامن مباشرة مع قاعدة البيانات', true);
+        } catch (err) {
+          setSyncBadge('⚠️ محفوظ محلياً — تعذّر الاتصال بقاعدة البيانات', false);
+        }
+      }
+
+      async function pullStateFromCloud(forceRender) {
+        try {
+          const res = await fetch(DB_URL + '?t=' + Date.now(), { cache: 'no-store' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          if (data && typeof data === 'object') {
+            const remoteState = normalizeState(data);
+            if (!state.updatedAt || remoteState.updatedAt >= state.updatedAt) {
+              state = remoteState;
+              saveLocalState(state);
+              if (forceRender && activeUser) {
+                renderWorkspace();
+              }
+            }
+          } else {
+            await pushStateToCloud(state);
+          }
+          setSyncBadge('✅ متصل ومتزامن مباشرة مع قاعدة البيانات', true);
+        } catch (err) {
+          setSyncBadge('⚠️ وضع محلي مؤقت — تحقق من قواعد قاعدة البيانات', false);
+        }
+      }
+
+      let state = loadLocalState();
       let activeUser = null;
       let currentTab = 'default';
       let viewAsStudentMode = false;
@@ -1518,7 +1610,7 @@
         });
       });
 
-      function doLogin() {
+      async function doLogin() {
         const raw = document.getElementById('secretCodeInput').value;
         const err = document.getElementById('loginError');
         const user = resolveUserByCode(raw);
@@ -1538,6 +1630,7 @@
         else if (user.role === 'monitor') currentTab = 'monitor_editor';
         else currentTab = 'student_view';
 
+        await pullStateFromCloud(false);
         renderWorkspace();
       }
 
@@ -1558,10 +1651,10 @@
         document.getElementById('loginCard').style.display = 'block';
       });
 
-      document.getElementById('resetPortalBtn').addEventListener('click', () => {
+      document.getElementById('resetPortalBtn').addEventListener('click', async () => {
         if (getEffectiveRole() === 'student') return;
         state = buildInitialState();
-        saveState(state);
+        await pushStateToCloud(state);
         renderWorkspace();
       });
 
@@ -1591,7 +1684,7 @@
 
       document.getElementById('teacherPeriodSelect').addEventListener('change', renderTeacherPanel);
 
-      document.getElementById('saveTeacherGradesBtn').addEventListener('click', () => {
+      document.getElementById('saveTeacherGradesBtn').addEventListener('click', async () => {
         if (getEffectiveRole() !== 'teacher') return;
         const sub = activeUser.subject;
         const period = document.getElementById('teacherPeriodSelect').value;
@@ -1617,11 +1710,11 @@
           state.studentGrades[stCode][sub].dailyEval = evalVal;
         });
 
-        saveState(state);
+        await pushStateToCloud(state);
         renderTeacherPanel();
       });
 
-      document.getElementById('teacherHwForm').addEventListener('submit', (e) => {
+      document.getElementById('teacherHwForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (getEffectiveRole() !== 'teacher') return;
         const due = document.getElementById('teacherHwDue').value.trim();
@@ -1633,13 +1726,13 @@
           text: txt,
           by: `${activeUser.name} (${activeUser.subject})`
         });
-        saveState(state);
+        await pushStateToCloud(state);
         document.getElementById('teacherHwDue').value = '';
         document.getElementById('teacherHwText').value = '';
         renderTeacherPanel();
       });
 
-      document.getElementById('teacherExamForm').addEventListener('submit', (e) => {
+      document.getElementById('teacherExamForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (getEffectiveRole() !== 'teacher') return;
         const title = document.getElementById('teacherExamTitleInp').value.trim();
@@ -1648,14 +1741,14 @@
         if (!title || !date) return;
 
         state.examStatuses[activeUser.subject] = `${title} — ${date}${details ? ' (' + details + ')' : ''}`;
-        saveState(state);
+        await pushStateToCloud(state);
         document.getElementById('teacherExamTitleInp').value = '';
         document.getElementById('teacherExamDateInp').value = '';
         document.getElementById('teacherExamDetailsInp').value = '';
         renderTeacherPanel();
       });
 
-      document.getElementById('adminNoticeForm').addEventListener('submit', (e) => {
+      document.getElementById('adminNoticeForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (getEffectiveRole() !== 'admin') return;
         const title = document.getElementById('adminNoticeTitle').value.trim();
@@ -1664,13 +1757,13 @@
         if (!title || !body) return;
 
         state.notices.unshift({ title, tag, text: body, by: activeUser.name });
-        saveState(state);
+        await pushStateToCloud(state);
         document.getElementById('adminNoticeTitle').value = '';
         document.getElementById('adminNoticeBody').value = '';
         renderAdminPanel();
       });
 
-      function readScheduleFromInputs(selector) {
+      async function readScheduleFromInputs(selector) {
         document.querySelectorAll(selector).forEach((tr) => {
           const lesson = tr.getAttribute('data-lesson');
           if (!state.schedule[lesson]) state.schedule[lesson] = {};
@@ -1679,22 +1772,22 @@
             state.schedule[lesson][day] = inp.value.trim();
           });
         });
-        saveState(state);
+        await pushStateToCloud(state);
       }
 
-      document.getElementById('saveAdminScheduleBtn').addEventListener('click', () => {
+      document.getElementById('saveAdminScheduleBtn').addEventListener('click', async () => {
         if (getEffectiveRole() !== 'admin') return;
-        readScheduleFromInputs('#adminScheduleBody tr');
+        await readScheduleFromInputs('#adminScheduleBody tr');
         renderAdminPanel();
       });
 
-      document.getElementById('saveMonitorScheduleBtn').addEventListener('click', () => {
+      document.getElementById('saveMonitorScheduleBtn').addEventListener('click', async () => {
         if (getEffectiveRole() !== 'monitor') return;
-        readScheduleFromInputs('#monitorScheduleBody tr');
+        await readScheduleFromInputs('#monitorScheduleBody tr');
         renderMonitorEditor();
       });
 
-      document.getElementById('adminExamForm').addEventListener('submit', (e) => {
+      document.getElementById('adminExamForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (getEffectiveRole() !== 'admin') return;
         const sub = document.getElementById('adminExamSubjectSel').value;
@@ -1704,22 +1797,22 @@
         if (!title || !date) return;
 
         state.examStatuses[sub] = `${title} — ${date}${details ? ' (' + details + ')' : ''}`;
-        saveState(state);
+        await pushStateToCloud(state);
         document.getElementById('adminExamTitleInp').value = '';
         document.getElementById('adminExamDateInp').value = '';
         document.getElementById('adminExamDetailsInp').value = '';
         renderAdminPanel();
       });
 
-      document.getElementById('clearExamBtn').addEventListener('click', () => {
+      document.getElementById('clearExamBtn').addEventListener('click', async () => {
         if (getEffectiveRole() !== 'admin') return;
         const sub = document.getElementById('adminExamSubjectSel').value;
         state.examStatuses[sub] = 'بانتظار التحديد';
-        saveState(state);
+        await pushStateToCloud(state);
         renderAdminPanel();
       });
 
-      document.getElementById('monitorGradeForm').addEventListener('submit', (e) => {
+      document.getElementById('monitorGradeForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (getEffectiveRole() !== 'monitor') return;
         const stCode = document.getElementById('monSelStudent').value;
@@ -1733,29 +1826,34 @@
         if (!state.studentGrades[stCode][sub]) state.studentGrades[stCode][sub] = { m1: null, m2: null, mid: null, dailyEval: '' };
         state.studentGrades[stCode][sub][term] = score;
         if (evVal) state.studentGrades[stCode][sub].dailyEval = evVal;
-        saveState(state);
+        await pushStateToCloud(state);
         document.getElementById('monInpScore').value = '';
       });
 
-      document.getElementById('monNoticeForm').addEventListener('submit', (e) => {
+      document.getElementById('monNoticeForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (getEffectiveRole() !== 'monitor') return;
         const txt = document.getElementById('monNoticeInput').value.trim();
         if (!txt) return;
         state.notices.unshift({ title: 'تنبيه الشعبة', tag: 'اليوم', text: txt, by: activeUser.name });
-        saveState(state);
+        await pushStateToCloud(state);
         document.getElementById('monNoticeInput').value = '';
       });
 
-      document.getElementById('monHwForm').addEventListener('submit', (e) => {
+      document.getElementById('monHwForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         if (getEffectiveRole() !== 'monitor') return;
         const txt = document.getElementById('monHwInput').value.trim();
         if (!txt) return;
         state.homework.unshift({ subject: 'متابعة الشعبة', due: '', text: txt, by: activeUser.name });
-        saveState(state);
+        await pushStateToCloud(state);
         document.getElementById('monHwInput').value = '';
       });
+
+      pullStateFromCloud(false);
+      setInterval(() => {
+        pullStateFromCloud(true);
+      }, 15000);
     })();
   </script>
 </body>
